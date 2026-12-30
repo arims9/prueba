@@ -97,6 +97,7 @@ pub enum Action {
     SetDefault,
     Shortcuts,
     About,
+    MozSelfTest,
     // visor
     VBrowse,
     VEscape,
@@ -598,6 +599,22 @@ impl App {
             }
             Action::Shortcuts => self.dialogs.push(Dialog::Shortcuts),
             Action::About => self.dialogs.push(Dialog::About),
+            Action::MozSelfTest => {
+                let (ok, rep) = imaging::mozjpeg_selftest();
+                let log = crate::settings::data_dir().join("retrovisor.log");
+                let text = format!(
+                    "{}\n{rep}\nSistema: {} {}  -  RetroVisor {VERSION}\nRegistro de errores: {}",
+                    if ok { "MozJPEG funciona correctamente." } else { "Se encontraron problemas:" },
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    log.display()
+                );
+                if ok {
+                    self.message("Comprobar MozJPEG", text);
+                } else {
+                    self.error("Comprobar MozJPEG", text);
+                }
+            }
             Action::Options => self.dialogs.push(dialogs::options_dialog(&self.s)),
             Action::OpenViewer(list, idx, slideshow) => self.open_viewer(ctx, list, idx, slideshow),
             Action::DoDelete(paths, perm) => self.do_delete(&paths, perm),

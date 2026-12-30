@@ -59,6 +59,11 @@ fn cli(args: &[String]) -> Option<i32> {
                 1
             }
         }),
+        Some("--selftest") => {
+            let (ok, rep) = imaging::mozjpeg_selftest();
+            println!("{rep}");
+            Some(if ok { 0 } else { 1 })
+        }
         Some("--rotate") if a.len() == 3 => {
             let op = match a[1] {
                 "90" => jpegtran::Op::Rot90,

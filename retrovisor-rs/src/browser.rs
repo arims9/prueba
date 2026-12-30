@@ -1022,6 +1022,7 @@ fn menus(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.menu_button("Ayuda", |ui| {
         mi(ui, Some(Icon::Help), "Atajos de teclado", "F1", true, &mut out, Action::Shortcuts);
+        mi(ui, None, "Comprobar MozJPEG", "", true, &mut out, Action::MozSelfTest);
         ui.separator();
         mi(ui, Some(Icon::Info), "Acerca de RetroVisor", "", true, &mut out, Action::About);
     });

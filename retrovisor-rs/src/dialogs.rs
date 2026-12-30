@@ -747,7 +747,22 @@ pub fn save_current(app: &mut App, path: &Path, fmt: SaveFormat, opts: Option<Sa
         }
     }
     let t0 = Instant::now();
-    match imaging::save_image(&c.image, path, fmt, &o, exif.as_deref(), c.icc.as_deref()) {
+    let mut r = imaging::save_image(&c.image, path, fmt, &o, exif.as_deref(), c.icc.as_deref());
+    let mut fmt = fmt;
+    if let (Err(e), SaveFormat::MozJpeg) = (&r, fmt) {
+        // respaldo: guardar con el JPEG estándar y avisar
+        let e = e.clone();
+        r = imaging::save_image(&c.image, path, SaveFormat::Jpeg, &o, exif.as_deref(), c.icc.as_deref());
+        if r.is_ok() {
+            fmt = SaveFormat::Jpeg;
+            app.error(
+                "MozJPEG",
+                format!("No se pudo usar MozJPEG:\n{e}\n\nLa imagen se guardó con el codificador JPEG estándar (calidad {}).\nAyuda → Comprobar MozJPEG muestra un informe.", o.quality),
+            );
+        }
+    }
+    let Some(c) = &app.v.cur else { return };
+    match r {
         Ok(()) => {
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             let old = c.path.clone();

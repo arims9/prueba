@@ -40,6 +40,10 @@ pub fn transform(data: &[u8], op: Op, progressive: bool) -> Option<Vec<u8>> {
             &mut out_len,
         )
     };
+    if r != 0 && r != 2 {
+        // 2 = la transformación no puede ser exacta (se recodificará); el resto son errores
+        crate::imaging::log_error(&format!("transformación JPEG sin pérdida: código {r}"));
+    }
     if r != 0 || out.is_null() || out_len == 0 {
         if !out.is_null() {
             unsafe { rv_free(out) };

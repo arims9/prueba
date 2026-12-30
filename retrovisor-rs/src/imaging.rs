@@ -614,7 +614,86 @@ pub fn encode_mozjpeg(img: &DynamicImage, quality: u8, sub: Subsampling, exif: O
         st.write_scanlines(&bytes).map_err(|e| e.to_string())?;
         st.finish().map_err(|e| e.to_string())
     })
-    .map_err(|_| "Error interno del codificador MozJPEG".to_string())?
+    .map_err(|p| {
+        let m = format!("Error del codificador MozJPEG: {}", panic_text(p));
+        log_error(&m);
+        m
+    })?
+}
+
+/// Texto de un pánico capturado (los errores fatales de libjpeg llegan así).
+pub fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
+    let s = if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else if let Some(s) = p.downcast_ref::<&str>() {
+        s.to_string()
+    } else {
+        "error desconocido".to_string()
+    };
+    s.trim_start_matches("libjpeg fatal error: ").to_string()
+}
+
+/// Añade una línea al registro de errores (carpeta de datos/retrovisor.log).
+pub fn log_error(msg: &str) {
+    use std::io::Write;
+    let dir = crate::settings::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join("retrovisor.log");
+    // no dejar crecer el registro indefinidamente
+    if std::fs::metadata(&p).map(|m| m.len() > 1_000_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&p);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = writeln!(f, "{now}  {} {}  {msg}", std::env::consts::OS, env!("CARGO_PKG_VERSION"));
+    }
+}
+
+/// Comprueba el funcionamiento de MozJPEG en este equipo. Devuelve un informe.
+pub fn mozjpeg_selftest() -> (bool, String) {
+    let mut ok_all = true;
+    let mut out = String::new();
+    let mut line = |name: &str, r: Result<String, String>| {
+        match r {
+            Ok(t) => out.push_str(&format!("✔ {name}: {t}\n")),
+            Err(e) => {
+                ok_all = false;
+                out.push_str(&format!("✘ {name}: {e}\n"));
+            }
+        }
+    };
+    let mut rgb = RgbImage::new(37, 23);
+    for (x, y, p) in rgb.enumerate_pixels_mut() {
+        *p = image::Rgb([(x * 7) as u8, (y * 11) as u8, ((x + y) * 5) as u8]);
+    }
+    let img = DynamicImage::ImageRgb8(rgb);
+    let r = encode_mozjpeg(&img, 80, Subsampling::S420, None, None);
+    let enc = r.clone().ok();
+    line("Codificar color 4:2:0", r.map(|d| format!("{} bytes", d.len())));
+    line("Codificar color 4:4:4", encode_mozjpeg(&img, 90, Subsampling::S444, None, None).map(|d| format!("{} bytes", d.len())));
+    line("Codificar gris", encode_mozjpeg(&DynamicImage::ImageLuma8(img.to_luma8()), 80, Subsampling::S420, None, None).map(|d| format!("{} bytes", d.len())));
+    let exif = b"MM\0*\0\0\0\x08\0\0\0\0\0\0".to_vec();
+    line("Codificar con EXIF", encode_mozjpeg(&img, 80, Subsampling::S420, Some(&exif), None).map(|d| format!("{} bytes", d.len())));
+    match &enc {
+        Some(d) => {
+            line(
+                "Decodificar",
+                decode_jpeg_moz(d, 8).map(|j| format!("{}x{}", j.image.width(), j.image.height())).ok_or_else(|| "falló".to_string()),
+            );
+        }
+        None => line("Decodificar", Err("no hay JPEG de prueba".into())),
+    }
+    let even = DynamicImage::ImageRgb8(img.to_rgb8()).crop_imm(0, 0, 32, 16);
+    match encode_mozjpeg(&even, 85, Subsampling::S420, None, None) {
+        Ok(d) => line(
+            "Rotar sin pérdida",
+            jpegtran::transform(&d, jpegtran::Op::Rot90, true).map(|o| format!("{} bytes", o.len())).ok_or_else(|| "falló".to_string()),
+        ),
+        Err(e) => line("Rotar sin pérdida", Err(e)),
+    }
+    let r = encode(&img, SaveFormat::Jpeg, &SaveOpts { quality: 85, subsampling: Subsampling::S420, keep_exif: false, png_compress: 6 }, None, None);
+    line("JPEG estándar (respaldo)", r.map(|d| format!("{} bytes", d.len())));
+    (ok_all, out)
 }
 
 fn insert_exif(data: Vec<u8>, exif: Option<&[u8]>) -> Vec<u8> {
@@ -823,7 +902,14 @@ pub fn rotate_file(path: &Path, op: jpegtran::Op, lossless: bool) -> Result<(), 
     let fmt = SaveFormat::from_ext(&ext_lower(path)).unwrap_or(SaveFormat::Png);
     let fmt = if fmt == SaveFormat::Jpeg { SaveFormat::MozJpeg } else { fmt };
     let o = SaveOpts { quality: 95, subsampling: Subsampling::S420, keep_exif: true, png_compress: 6 };
-    save_image(&im, path, fmt, &o, l.exif.as_deref(), l.icc.as_deref())
+    match save_image(&im, path, fmt, &o, l.exif.as_deref(), l.icc.as_deref()) {
+        Err(e) if fmt == SaveFormat::MozJpeg => {
+            // respaldo: el codificador JPEG estándar, para que girar nunca falle
+            log_error(&format!("rotar {}: {e}; se usa el JPEG estándar", path.display()));
+            save_image(&im, path, SaveFormat::Jpeg, &o, l.exif.as_deref(), l.icc.as_deref())
+        }
+        r => r,
+    }
 }
 
 /// Recomprime un JPEG sin pérdida con MozJPEG. Devuelve (antes, después).
