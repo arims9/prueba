@@ -5,7 +5,7 @@ use crate::edit::{self, Adjust, Resample};
 use crate::fileops::{self, Conflict};
 use crate::imaging::{self, SaveFormat, SaveOpts, ALL_FORMATS};
 use crate::jpegtran::Op;
-use crate::settings::{Filter, FitMode, Settings, SortKey, Subsampling, Theme, ViewMode};
+use crate::settings::{Filter, FitMode, Settings, SortKey, Subsampling, Theme, UiStyle, ViewMode};
 use crate::theme::{self, btn, Icon};
 use crate::viewer::ViewerState;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, RichText, Sense, Stroke};
@@ -785,6 +785,9 @@ struct Win {
 
 fn window<R>(ctx: &egui::Context, id: &str, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> (R, Win) {
     let pal = theme::pal(ctx);
+    if !theme::classic() {
+        return window_modern(ctx, id, title, width, add);
+    }
     let mut closed = false;
     let frame = egui::Frame::new()
         .fill(pal.face)
@@ -818,6 +821,49 @@ fn window<R>(ctx: &egui::Context, id: &str, title: &str, width: f32, add: impl F
     (r.inner, Win { closed })
 }
 
+/// Ventana con aspecto de Windows 10/11: esquinas (redondeadas en 11), sombra
+/// difusa, título plano y botón de cerrar que se vuelve rojo.
+fn window_modern<R>(ctx: &egui::Context, id: &str, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> (R, Win) {
+    let pal = theme::pal(ctx);
+    let mut closed = false;
+    let w11 = theme::style() == UiStyle::Win11;
+    let a = if pal.dark { 140 } else { 60 };
+    let frame = egui::Frame::new()
+        .fill(pal.face)
+        .stroke(Stroke::new(1.0, if w11 { pal.border } else { pal.accent }))
+        .corner_radius(pal.win_radius)
+        .inner_margin(egui::Margin::ZERO)
+        .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(a) });
+    let r = egui::Modal::new(egui::Id::new(("dlg", id))).frame(frame).backdrop_color(Color32::from_black_alpha(if pal.dark { 90 } else { 50 })).show(ctx, |ui| {
+        ui.set_width(width + 12.0);
+        // barra de título
+        let (cap, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), if w11 { 36.0 } else { 31.0 }), Sense::hover());
+        ui.painter().text(cap.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(13.0), pal.text);
+        let xw = if w11 { 46.0 } else { 45.0 };
+        let xr = Rect::from_min_size(Pos2::new(cap.right() - xw, cap.top()), egui::vec2(xw, cap.height()));
+        let xresp = ui.interact(xr, ui.id().with("x"), Sense::click());
+        let hot = xresp.hovered();
+        if hot {
+            let red = if xresp.is_pointer_button_down_on() { Color32::from_rgb(0xF1, 0x70, 0x7A) } else { Color32::from_rgb(0xC4, 0x2B, 0x1C) };
+            let cr = if w11 { egui::CornerRadius { nw: 0, ne: pal.win_radius as u8, sw: 0, se: 0 } } else { egui::CornerRadius::ZERO };
+            ui.painter().rect_filled(xr.shrink(1.0), cr, red);
+        }
+        let c = xr.center();
+        let st = Stroke::new(1.0, if hot { Color32::WHITE } else { pal.text });
+        ui.painter().line_segment([c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)], st);
+        ui.painter().line_segment([c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)], st);
+        if xresp.clicked() {
+            closed = true;
+        }
+        let r = egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 4, bottom: 16 }).show(ui, |ui| add(ui)).inner;
+        r
+    });
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        closed = true;
+    }
+    (r.inner, Win { closed })
+}
+
 fn enter_pressed(ui: &egui::Ui) -> bool {
     ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift)
 }
@@ -832,6 +878,22 @@ fn buttons_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 fn group<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let pal = theme::pal(ui.ctx());
+    if !theme::classic() {
+        // tarjeta: título encima y bloque con fondo propio
+        ui.add_space(8.0);
+        ui.label(RichText::new(title).size(13.0).strong());
+        ui.add_space(2.0);
+        return egui::Frame::new()
+            .fill(pal.card)
+            .stroke(Stroke::new(1.0, pal.border))
+            .corner_radius(pal.radius + if theme::style() == UiStyle::Win11 { 2.0 } else { 0.0 })
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui)
+            })
+            .inner;
+    }
     ui.add_space(8.0);
     let r = egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 10, bottom: 6 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -852,6 +914,41 @@ fn group<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R
 
 fn tabs(ui: &mut egui::Ui, names: &[&str], cur: &mut usize) {
     let pal = theme::pal(ui.ctx());
+    if !theme::classic() {
+        let w11 = theme::style() == UiStyle::Win11;
+        let top = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = if w11 { 4.0 } else { 0.0 };
+            for (i, n) in names.iter().enumerate() {
+                let sel = *cur == i;
+                let font = egui::FontId::proportional(13.5);
+                let g = ui.painter().layout_no_wrap(n.to_string(), font, if sel { pal.text } else { pal.gray_text });
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 22.0, 32.0), Sense::click());
+                let p = ui.painter();
+                if w11 {
+                    if resp.hovered() && !sel {
+                        p.rect_filled(r.shrink(2.0), pal.radius, pal.hover);
+                    }
+                    if sel {
+                        let bar = Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.0), egui::vec2(16.0, 3.0));
+                        p.rect_filled(bar, 1.5, pal.accent);
+                    }
+                } else if sel {
+                    p.rect(r, 0.0, pal.card, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                    p.rect_filled(Rect::from_min_max(r.left_bottom() + egui::vec2(1.0, -1.0), r.right_bottom() + egui::vec2(-1.0, 1.0)), 0.0, pal.card);
+                } else if resp.hovered() {
+                    p.rect_filled(r.shrink(1.0), 0.0, pal.hover);
+                }
+                p.galley(r.center() - g.size() / 2.0, g, pal.text);
+                if resp.clicked() {
+                    *cur = i;
+                }
+            }
+        });
+        let r = top.response.rect;
+        ui.painter().line_segment([Pos2::new(ui.max_rect().left(), r.bottom()), Pos2::new(ui.max_rect().right(), r.bottom())], Stroke::new(1.0, pal.border));
+        ui.add_space(6.0);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for (i, n) in names.iter().enumerate() {
@@ -1380,11 +1477,11 @@ fn show_one(app: &mut App, ctx: &egui::Context, d: &mut Dialog, depth: usize) ->
             !(close || w.closed)
         }
         Dialog::Progress(h) => {
-            let (title, done, total, current, log, finished, errors) = {
+            let (title, done, total, current, log, finished, errors, auto_close) = {
                 let s = h.lock().unwrap();
-                (s.title.clone(), s.done, s.total, s.current.clone(), s.log.clone(), s.finished, s.errors)
+                (s.title.clone(), s.done, s.total, s.current.clone(), s.log.clone(), s.finished, s.errors, s.auto_close)
             };
-            let mut close = false;
+            let mut close = finished && errors == 0 && auto_close;
             let pal = theme::pal(ctx);
             let (_, _w) = window(ctx, &id, &title, 520.0, |ui| {
                 if finished {
@@ -1558,10 +1655,26 @@ fn options_ui(app: &mut App, ctx: &egui::Context, id: &str, st: &mut OptionsStat
                 });
             }
             1 => {
-                group(ui, "Tema", |ui| {
-                    ui.radio_value(&mut s.theme, Theme::Light, "Clásico (claro)");
-                    ui.radio_value(&mut s.theme, Theme::Dark, "Oscuro");
-                    ui.radio_value(&mut s.theme, Theme::System, "Seguir al sistema");
+                group(ui, "Estilo de la interfaz", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.style, UiStyle::Win11, "Windows 11");
+                        ui.radio_value(&mut s.style, UiStyle::Win10, "Windows 10");
+                        ui.radio_value(&mut s.style, UiStyle::Classic, "Clásico (Windows 98)");
+                    });
+                });
+                group(ui, "Colores", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.theme, Theme::Light, "Claro");
+                        ui.radio_value(&mut s.theme, Theme::Dark, "Oscuro");
+                        ui.radio_value(&mut s.theme, Theme::System, "Seguir al sistema");
+                    });
+                });
+                group(ui, "Paneles del explorador", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Vista previa:");
+                        ui.radio_value(&mut s.preview_right, true, "a la derecha");
+                        ui.radio_value(&mut s.preview_right, false, "a la izquierda, bajo el árbol");
+                    });
                 });
                 group(ui, "Tamaño de la interfaz", |ui| {
                     ui.add(egui::Slider::new(&mut s.ui_scale, 0.8..=2.0).step_by(0.05).text("escala"));
@@ -2648,7 +2761,10 @@ pub const SHORTCUTS_BROWSER: &[(&str, &str)] = &[
     ("Ctrl+S", "Presentación"),
     ("Ctrl+D", "Añadir a favoritos"),
     ("Ctrl+F", "Convertir formato"),
+    ("Ctrl+J", "Rotar a la derecha (sin pérdida)"),
+    ("Ctrl+Mayús+J", "Rotar a la izquierda (sin pérdida)"),
     ("Ctrl+R", "Rotar / voltear"),
+    ("Ctrl+Mayús+P", "Vista previa a la derecha / izquierda"),
     ("Ctrl+[ / Ctrl+]", "Rotar sin pérdida izq. / der."),
     ("Ctrl+Mayús+Z", "Redimensionar"),
     ("Ctrl+E", "Editar con programa externo"),
@@ -2678,7 +2794,9 @@ pub const SHORTCUTS_VIEWER: &[(&str, &str)] = &[
     ("Mayús+arrastrar", "Seleccionar zona"),
     ("Ctrl+X", "Recortar a la selección"),
     ("Ctrl+R", "Redimensionar"),
-    ("Ctrl+J", "Ajustes de color"),
+    ("Ctrl+J", "Rotar a la derecha"),
+    ("Ctrl+Mayús+J", "Rotar a la izquierda"),
+    ("Ctrl+Mayús+A", "Ajustes de color"),
     ("Ctrl+Z", "Deshacer"),
     ("Ctrl+C / Ctrl+V", "Copiar / pegar imagen"),
     ("Ctrl+S", "Guardar como"),

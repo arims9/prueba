@@ -43,7 +43,18 @@ o `%APPDATA%\retrovisor\retrovisor.json` (Windows).
   * impresión con composición de página;
   * fondo de escritorio (Cinnamon, MATE, XFCE, KDE, GNOME o Windows);
   * propiedades con EXIF y edición con programa externo.
-* **Modo oscuro** (claro / oscuro / según el sistema), con `Ctrl+Mayús+D`.
+* **Estilos de interfaz:** Windows 11 (predeterminado: esquinas redondeadas,
+  fondos claros y acento azul), Windows 10 o Clásico (Windows 98). Se elige en
+  *Ver → Estilo* o en *Opciones → Apariencia*.
+* **Modo oscuro** en cualquiera de los tres estilos (claro / oscuro / según
+  el sistema), con `Ctrl+Mayús+D` o el botón de la barra de herramientas.
+* **Vista previa a la derecha** (predeterminado) o a la izquierda bajo el
+  árbol de carpetas: *Ver → Vista previa a la derecha*, `Ctrl+Mayús+P` o clic
+  derecho sobre el título del panel. Los dos paneles laterales se pueden
+  ensanchar arrastrando su borde.
+* **Rotar con `Ctrl+J`** (derecha) y `Ctrl+Mayús+J` (izquierda), en el
+  explorador (sin pérdida, sobre las imágenes seleccionadas) y en el visor.
+  Los ajustes de color del visor pasan a `Ctrl+Mayús+A`.
 * **MozJPEG:** guardar como «JPEG optimizado con MozJPEG» (progresivo,
   Trellis, tablas optimizadas) con calidad, submuestreo y EXIF configurables.
   También permite optimizar sin pérdida JPEG existentes (*Herramientas →

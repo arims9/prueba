@@ -10,6 +10,24 @@ pub enum Theme {
     System,
 }
 
+/// Estilo visual de la interfaz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiStyle {
+    Classic,
+    Win10,
+    Win11,
+}
+
+impl UiStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            UiStyle::Classic => "Clásico (Windows 98)",
+            UiStyle::Win10 => "Windows 10",
+            UiStyle::Win11 => "Windows 11",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     Thumbs,
@@ -64,7 +82,7 @@ impl Subsampling {
 pub struct Settings {
     // Apariencia
     pub theme: Theme,
-    pub classic_style: bool,
+    pub style: UiStyle,
     pub ui_scale: f32,
     // General
     pub confirm_delete: bool,
@@ -93,6 +111,8 @@ pub struct Settings {
     pub thumb_show_name: bool,
     pub thumb_show_info: bool,
     pub left_panel_width: f32,
+    pub preview_right: bool,
+    pub right_panel_width: f32,
     // Visor
     pub bg_color: [u8; 3],
     pub fit: FitMode,
@@ -131,7 +151,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::Light,
-            classic_style: true,
+            style: UiStyle::Win11,
             ui_scale: 1.0,
             confirm_delete: true,
             use_trash: true,
@@ -158,6 +178,8 @@ impl Default for Settings {
             thumb_show_name: true,
             thumb_show_info: false,
             left_panel_width: 260.0,
+            preview_right: true,
+            right_panel_width: 300.0,
             bg_color: [0, 0, 0],
             fit: FitMode::Shrink,
             zoom_lock: false,

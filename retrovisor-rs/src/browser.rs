@@ -5,7 +5,7 @@ use crate::dialogs::{self, Dialog};
 use crate::fileops::{self, WallMode};
 use crate::imaging::{self, ImageInfo};
 use crate::jpegtran::Op;
-use crate::settings::{Filter, Settings, SortKey, ViewMode};
+use crate::settings::{Filter, Settings, SortKey, UiStyle, ViewMode};
 use crate::theme::{self, Icon};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind};
 use std::collections::{HashMap, HashSet};
@@ -584,6 +584,10 @@ pub fn run_action(app: &mut App, ctx: &egui::Context, a: Action) {
         Action::ToggleStatus => app.s.show_statusbar = !app.s.show_statusbar,
         Action::ToggleTree => app.s.show_tree = !app.s.show_tree,
         Action::TogglePreview => app.s.show_preview = !app.s.show_preview,
+        Action::TogglePreviewSide => {
+            app.s.preview_right = !app.s.preview_right;
+            app.s.show_preview = true;
+        }
         Action::SetMode(m) => {
             app.s.mode = m;
             app.b.scroll_to_focus = true;
@@ -638,6 +642,9 @@ pub fn run_action(app: &mut App, ctx: &egui::Context, a: Action) {
                 return;
             }
             dialogs::start_rotate_job(app, imgs, op, true);
+            if let Some(Dialog::Progress(h)) = app.dialogs.last() {
+                h.lock().unwrap().auto_close = true;
+            }
         }
         Action::BatchResize => {
             let imgs = b.target_images();
@@ -698,34 +705,63 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     let pal = theme::pal(ctx);
     keyboard(app, ctx);
 
-    egui::TopBottomPanel::top("menubar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(2, 1))).show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| menus(app, ui));
-    });
+    let classic = theme::classic();
+    let m = if classic { 2 } else { 6 };
+    egui::TopBottomPanel::top("menubar")
+        .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if classic { 2 } else { 4 }, if classic { 1 } else { 3 })))
+        .show_separator_line(classic)
+        .show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| menus(app, ui));
+        });
     if app.s.show_toolbar {
-        egui::TopBottomPanel::top("toolbar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(3, 2))).show(ctx, |ui| {
-            let r = ui.max_rect();
-            theme::bevel(ui.painter(), r.expand(2.0), &pal, true, false);
-            toolbar(app, ui);
-        });
+        egui::TopBottomPanel::top("toolbar")
+            .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if classic { 3 } else { 6 }, 2)))
+            .show_separator_line(classic)
+            .show(ctx, |ui| {
+                if classic {
+                    let r = ui.max_rect();
+                    theme::bevel(ui.painter(), r.expand(2.0), &pal, true, false);
+                }
+                toolbar(app, ui);
+            });
     }
-    egui::TopBottomPanel::top("addressbar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(4, 3))).show(ctx, |ui| {
-        address_bar(app, ui);
-    });
+    egui::TopBottomPanel::top("addressbar")
+        .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if classic { 4 } else { 8 }, if classic { 3 } else { 5 })))
+        .show_separator_line(classic)
+        .show(ctx, |ui| {
+            address_bar(app, ui);
+        });
     if app.s.show_statusbar {
-        egui::TopBottomPanel::bottom("statusbar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(2, 2))).show(ctx, |ui| {
-            status_bar(app, ui);
-        });
+        egui::TopBottomPanel::bottom("statusbar")
+            .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if classic { 2 } else { 6 }, 2)))
+            .show_separator_line(classic)
+            .show(ctx, |ui| {
+                status_bar(app, ui);
+            });
     }
-    if app.s.show_tree || app.s.show_preview {
+    let preview_left = app.s.show_preview && !app.s.preview_right;
+    let preview_right = app.s.show_preview && app.s.preview_right;
+    if app.s.show_tree || preview_left {
         let resp = egui::SidePanel::left("left")
             .resizable(true)
             .default_width(app.s.left_panel_width)
             .width_range(160.0..=600.0)
-            .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::same(2)))
+            .show_separator_line(classic)
+            .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::same(m)))
             .show(ctx, |ui| left_panel(app, ui));
         app.s.left_panel_width = resp.response.rect.width();
     }
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::same(2))).show(ctx, |ui| {
+    if preview_right {
+        let resp = egui::SidePanel::right("right")
+            .resizable(true)
+            .default_width(app.s.right_panel_width)
+            .width_range(160.0..=700.0)
+            .show_separator_line(classic)
+            .frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::same(m)))
+            .show(ctx, |ui| preview_panel(app, ui));
+        app.s.right_panel_width = resp.response.rect.width();
+    }
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::same(m))).show(ctx, |ui| {
         file_view(app, ui);
     });
 
@@ -879,7 +915,7 @@ fn menus(app: &mut App, ui: &mut egui::Ui) {
         ui.separator();
         mi(ui, Some(Icon::Props), "Propiedades", "Alt+Intro", true, &mut out, Action::Props);
         ui.separator();
-        ui.menu_button("Carpetas recientes", |ui| {
+        theme::submenu(ui, "Carpetas recientes", |ui| {
             if s.recent_folders.is_empty() {
                 theme::menu_item(ui, None, "(vacío)", "", false);
             }
@@ -915,16 +951,22 @@ fn menus(app: &mut App, ui: &mut egui::Ui) {
         check(ui, s.show_statusbar, "Barra de estado", "", &mut out, Action::ToggleStatus);
         check(ui, s.show_tree, "Árbol de carpetas", "F9", &mut out, Action::ToggleTree);
         check(ui, s.show_preview, "Vista previa", "F8", &mut out, Action::TogglePreview);
+        check(ui, s.preview_right, "Vista previa a la derecha", "Ctrl+Mayús+P", &mut out, Action::TogglePreviewSide);
         ui.separator();
-        ui.menu_button("Modo", |ui| mode_items(ui, &s, &mut out));
-        ui.menu_button("Ordenar", |ui| sort_items(ui, &s, &mut out));
-        ui.menu_button("Tamaño de miniaturas", |ui| {
+        theme::submenu(ui, "Modo", |ui| mode_items(ui, &s, &mut out));
+        theme::submenu(ui, "Ordenar", |ui| sort_items(ui, &s, &mut out));
+        theme::submenu(ui, "Tamaño de miniaturas", |ui| {
             for px in [48u32, 64, 80, 96, 120, 160, 200, 256, 320] {
                 radio(ui, s.thumb_size == px, &format!("{px} x {px}"), "", &mut out, Action::ThumbSize(px));
             }
         });
         mi(ui, Some(Icon::Filter), "Filtro...", "", true, &mut out, Action::FilterDlg);
         ui.separator();
+        theme::submenu(ui, "Estilo", |ui| {
+            for st in [UiStyle::Win11, UiStyle::Win10, UiStyle::Classic] {
+                radio(ui, s.style == st, st.label(), "", &mut out, Action::SetStyle(st));
+            }
+        });
         check(ui, app.dark, "Modo oscuro", "Ctrl+Mayús+D", &mut out, Action::ToggleDark);
         mi(ui, Some(Icon::Full), "Pantalla completa", "F11", true, &mut out, Action::Fullscreen);
         ui.separator();
@@ -953,12 +995,12 @@ fn menus(app: &mut App, ui: &mut egui::Ui) {
     ui.menu_button("Herramientas", |ui| {
         mi(ui, Some(Icon::Convert), "Convertir formato...", "Ctrl+F", true, &mut out, Action::Convert);
         mi(ui, Some(Icon::RotR), "Rotar / voltear...", "Ctrl+R", true, &mut out, Action::RotateDlg);
-        mi(ui, Some(Icon::RotL), "Rotar a la izquierda (sin pérdida)", "Ctrl+[", has_img, &mut out, Action::QuickRotate(Op::Rot270));
-        mi(ui, Some(Icon::RotR), "Rotar a la derecha (sin pérdida)", "Ctrl+]", has_img, &mut out, Action::QuickRotate(Op::Rot90));
+        mi(ui, Some(Icon::RotL), "Rotar a la izquierda (sin pérdida)", "Ctrl+Mayús+J", has_img, &mut out, Action::QuickRotate(Op::Rot270));
+        mi(ui, Some(Icon::RotR), "Rotar a la derecha (sin pérdida)", "Ctrl+J", has_img, &mut out, Action::QuickRotate(Op::Rot90));
         mi(ui, Some(Icon::Resize), "Redimensionar...", "Ctrl+Mayús+Z", true, &mut out, Action::BatchResize);
         mi(ui, Some(Icon::SaveMoz), "Optimizar JPEG con MozJPEG (sin pérdida)...", "", true, &mut out, Action::MozOptimize);
         ui.separator();
-        ui.menu_button("Fondo de escritorio", |ui| wallpaper_items(ui, &mut out));
+        theme::submenu(ui, "Fondo de escritorio", |ui| wallpaper_items(ui, &mut out));
         ui.separator();
         mi(ui, Some(Icon::Edit), "Editar con programa externo", "Ctrl+E", has_img, &mut out, Action::Edit);
         mi(ui, None, "Abrir con la aplicación predeterminada", "Ctrl+Mayús+O", has_sel, &mut out, Action::OpenDefault);
@@ -1031,7 +1073,8 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         tb(ui, Icon::Props, "Propiedades (Alt+Intro)", true, false, Action::Props, &mut out);
         theme::toolbar_separator(ui);
         tb(ui, Icon::Convert, "Convertir formato... (Ctrl+F)", true, false, Action::Convert, &mut out);
-        tb(ui, Icon::RotR, "Rotar / voltear... (Ctrl+R)", true, false, Action::RotateDlg, &mut out);
+        tb(ui, Icon::RotL, "Rotar a la izquierda (Ctrl+Mayús+J)", has_sel, false, Action::QuickRotate(Op::Rot270), &mut out);
+        tb(ui, Icon::RotR, "Rotar a la derecha (Ctrl+J)", has_sel, false, Action::QuickRotate(Op::Rot90), &mut out);
         tb(ui, Icon::Slideshow, "Presentación (Ctrl+S)", true, false, Action::Slideshow, &mut out);
         tb(ui, Icon::Print, "Imprimir... (Ctrl+P)", true, false, Action::Print, &mut out);
         theme::toolbar_separator(ui);
@@ -1044,7 +1087,7 @@ fn address_bar(app: &mut App, ui: &mut egui::Ui) {
     let pal = theme::pal(ui.ctx());
     ui.horizontal(|ui| {
         ui.label("Dirección:");
-        let w = ui.available_width() - 44.0;
+        let w = ui.available_width() - if theme::classic() { 44.0 } else { 58.0 };
         let r = theme::sunken_frame(ui, pal.window, |ui| {
             let te = egui::TextEdit::singleline(&mut app.b.address).desired_width(w).font(egui::TextStyle::Body).margin(egui::Margin::symmetric(4, 2));
             let r = ui.add(te);
@@ -1068,7 +1111,7 @@ fn address_bar(app: &mut App, ui: &mut egui::Ui) {
         });
         let _ = r;
         let pid = ui.make_persistent_id("recent-pop");
-        let br = ui.add(theme::btn("▾").min_w(22.0)).on_hover_text("Carpetas recientes");
+        let br = ui.add(theme::btn("▾").min_w(30.0)).on_hover_text("Carpetas recientes");
         if br.clicked() {
             ui.memory_mut(|m| m.toggle_popup(pid));
         }
@@ -1119,9 +1162,10 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui) {
 fn left_panel(app: &mut App, ui: &mut egui::Ui) {
     let pal = theme::pal(ui.ctx());
     let total_h = ui.available_height();
-    let preview_h = if app.s.show_preview { (ui.available_width() + 70.0).min(total_h * 0.55) } else { 0.0 };
+    let show_preview = app.s.show_preview && !app.s.preview_right;
+    let preview_h = if show_preview { (ui.available_width() + 70.0).min(total_h * 0.55) } else { 0.0 };
     if app.s.show_tree {
-        let h = if app.s.show_preview { total_h - preview_h - 6.0 } else { total_h };
+        let h = if show_preview { total_h - preview_h - 6.0 } else { total_h };
         ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
             if theme::caption_bar(ui, "Carpetas", true).double_clicked() {
                 app.actions.push(Action::ToggleTree);
@@ -1132,16 +1176,33 @@ fn left_panel(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     }
-    if app.s.show_preview {
+    if show_preview {
         ui.add_space(4.0);
-        ui.allocate_ui(egui::vec2(ui.available_width(), ui.available_height()), |ui| {
-            theme::caption_bar(ui, "Vista previa", false);
-            theme::sunken_frame(ui, pal.window, |ui| {
-                ui.set_min_size(ui.available_size());
-                preview(app, ui);
-            });
-        });
+        preview_panel(app, ui);
     }
+}
+
+/// Panel de vista previa (a la izquierda, bajo el árbol, o en el lateral derecho).
+fn preview_panel(app: &mut App, ui: &mut egui::Ui) {
+    let pal = theme::pal(ui.ctx());
+    ui.allocate_ui(egui::vec2(ui.available_width(), ui.available_height()), |ui| {
+        let cap = theme::caption_bar(ui, "Vista previa", false);
+        cap.context_menu(|ui| {
+            let t = if app.s.preview_right { "Mover a la izquierda" } else { "Mover a la derecha" };
+            if theme::menu_item(ui, None, t, "Ctrl+Mayús+P", true).clicked() {
+                app.actions.push(Action::TogglePreviewSide);
+                ui.close_menu();
+            }
+            if theme::menu_item(ui, None, "Ocultar", "F8", true).clicked() {
+                app.actions.push(Action::TogglePreview);
+                ui.close_menu();
+            }
+        });
+        theme::sunken_frame(ui, pal.window, |ui| {
+            ui.set_min_size(ui.available_size());
+            preview(app, ui);
+        });
+    });
 }
 
 fn tree(app: &mut App, ui: &mut egui::Ui) {
@@ -1180,7 +1241,11 @@ fn tree_node(app: &mut App, ui: &mut egui::Ui, p: &Path, label: &str, depth: usi
     let pal = theme::pal(ui.ctx());
     let expanded = app.b.expanded.contains(p) && (track || depth == 0 || true);
     let is_cur = app.b.dir == p;
-    let row_h = 18.0;
+    let row_h = match theme::style() {
+        UiStyle::Classic => 18.0,
+        UiStyle::Win10 => 22.0,
+        UiStyle::Win11 => 26.0,
+    };
     let indent = 14.0 * depth as f32 + 2.0;
     let font = egui::FontId::proportional(13.0);
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), pal.text).size().x;
@@ -1192,22 +1257,41 @@ fn tree_node(app: &mut App, ui: &mut egui::Ui, p: &Path, label: &str, depth: usi
     let ex = Rect::from_center_size(Pos2::new(rect.left() + indent + 5.0, rect.center().y), egui::vec2(9.0, 9.0));
     let known_children = app.b.tree_cache.get(p).map(|v| !v.is_empty());
     let has_children = known_children.unwrap_or(true);
-    if has_children {
+    if !theme::classic() {
+        let full = Rect::from_min_max(Pos2::new(ui.clip_rect().left() + 2.0, rect.top()), Pos2::new(ui.clip_rect().right() - 2.0, rect.bottom()));
+        theme::item_bg(p_, full, &pal, is_cur, resp.hovered(), false);
+        if is_cur && theme::style() == UiStyle::Win11 {
+            let bar = Rect::from_min_size(Pos2::new(full.left(), full.center().y - 7.0), egui::vec2(3.0, 14.0));
+            p_.rect_filled(bar, 1.5, pal.accent);
+        }
+    }
+    if has_children && !theme::classic() {
+        let c = ex.center();
+        let st = Stroke::new(1.2, pal.gray_text);
+        if expanded {
+            p_.line_segment([c + egui::vec2(-3.5, -1.5), c + egui::vec2(0.0, 2.0)], st);
+            p_.line_segment([c + egui::vec2(0.0, 2.0), c + egui::vec2(3.5, -1.5)], st);
+        } else {
+            p_.line_segment([c + egui::vec2(-1.5, -3.5), c + egui::vec2(2.0, 0.0)], st);
+            p_.line_segment([c + egui::vec2(2.0, 0.0), c + egui::vec2(-1.5, 3.5)], st);
+        }
+    } else if has_children {
         p_.rect(ex, 0.0, pal.window, Stroke::new(1.0, pal.shadow), StrokeKind::Inside);
         p_.line_segment([ex.left_center() + egui::vec2(2.0, 0.0), ex.right_center() - egui::vec2(2.0, 0.0)], Stroke::new(1.0, pal.text));
         if !expanded {
             p_.line_segment([ex.center_top() + egui::vec2(0.0, 2.0), ex.center_bottom() - egui::vec2(0.0, 2.0)], Stroke::new(1.0, pal.text));
         }
     }
-    let icon_r = Rect::from_min_size(Pos2::new(rect.left() + indent + 13.0, rect.top() + 1.0), egui::vec2(16.0, 16.0));
+    let icon_r = Rect::from_center_size(Pos2::new(rect.left() + indent + 21.0, rect.center().y), egui::vec2(16.0, 16.0));
     let ic = if depth == 0 && !label.is_empty() && p.parent().is_none() { Icon::Drive } else if is_cur { Icon::FolderOpen } else { Icon::Folder };
     theme::paint_icon(p_, icon_r, ic, pal.dark, true);
     let text_pos = Pos2::new(icon_r.right() + 4.0, rect.center().y);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, if is_cur { pal.sel_text } else { pal.text });
+    let classic = theme::classic();
     let text_rect = Rect::from_min_size(Pos2::new(text_pos.x - 2.0, rect.top() + 1.0), egui::vec2(galley.size().x + 4.0, row_h - 2.0));
     // destino de arrastre
     let hovering_drop = resp.dnd_hover_payload::<Vec<PathBuf>>().is_some();
-    if is_cur {
+    if is_cur && classic {
         ui.painter().rect_filled(text_rect, 0.0, pal.sel);
     } else if hovering_drop {
         ui.painter().rect_stroke(text_rect, 0.0, Stroke::new(1.0, pal.sel), StrokeKind::Inside);
@@ -1386,11 +1470,11 @@ fn item_context_menu(app: &mut App, r: &egui::Response) {
         mi(ui, Some(Icon::Edit), "Editar con programa externo", "Ctrl+E", has_img, &mut out, Action::Edit);
         mi(ui, Some(Icon::Slideshow), "Presentación", "Ctrl+S", true, &mut out, Action::Slideshow);
         ui.separator();
-        mi(ui, Some(Icon::RotL), "Rotar a la izquierda (sin pérdida)", "Ctrl+[", has_img, &mut out, Action::QuickRotate(Op::Rot270));
-        mi(ui, Some(Icon::RotR), "Rotar a la derecha (sin pérdida)", "Ctrl+]", has_img, &mut out, Action::QuickRotate(Op::Rot90));
+        mi(ui, Some(Icon::RotL), "Rotar a la izquierda (sin pérdida)", "Ctrl+Mayús+J", has_img, &mut out, Action::QuickRotate(Op::Rot270));
+        mi(ui, Some(Icon::RotR), "Rotar a la derecha (sin pérdida)", "Ctrl+J", has_img, &mut out, Action::QuickRotate(Op::Rot90));
         mi(ui, Some(Icon::Convert), "Convertir formato...", "Ctrl+F", has_img, &mut out, Action::Convert);
         mi(ui, Some(Icon::Resize), "Redimensionar...", "Ctrl+Mayús+Z", has_img, &mut out, Action::BatchResize);
-        ui.menu_button("Fondo de escritorio", |ui| wallpaper_items(ui, &mut out));
+        theme::submenu(ui, "Fondo de escritorio", |ui| wallpaper_items(ui, &mut out));
         ui.separator();
         mi(ui, Some(Icon::Cut), "Cortar", "Ctrl+X", true, &mut out, Action::Cut);
         mi(ui, Some(Icon::Copy), "Copiar", "Ctrl+C", true, &mut out, Action::Copy);
@@ -1413,8 +1497,8 @@ fn background_menu(app: &mut App, r: &egui::Response) {
     let s = app.s.clone();
     let clip = app.file_clip.is_some();
     r.context_menu(|ui| {
-        ui.menu_button("Modo", |ui| mode_items(ui, &s, &mut out));
-        ui.menu_button("Ordenar", |ui| sort_items(ui, &s, &mut out));
+        theme::submenu(ui, "Modo", |ui| mode_items(ui, &s, &mut out));
+        theme::submenu(ui, "Ordenar", |ui| sort_items(ui, &s, &mut out));
         mi(ui, Some(Icon::Refresh), "Actualizar", "F5", true, &mut out, Action::Refresh);
         ui.separator();
         mi(ui, Some(Icon::Paste), "Pegar", "Ctrl+V", clip, &mut out, Action::Paste);
@@ -1517,7 +1601,26 @@ fn grid_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
                     let sel = app.b.selected.contains(&idx);
                     let foc = app.b.focus == Some(idx);
                     let e = app.b.entries[idx].clone();
+                    let modern = !theme::classic();
+                    if modern {
+                        // estilos modernos: toda la celda se resalta, como en el Explorador
+                        let hov = resp.hovered();
+                        theme::item_bg(ui.painter(), rect.shrink(2.0), &pal, sel, hov, foc);
+                    }
                     match mode {
+                        ViewMode::Thumbs if modern => {
+                            let frame = Rect::from_min_size(rect.min + egui::vec2((cell.x - img_size.x) / 2.0, 6.0), img_size);
+                            draw_item_image(app, ui, idx, frame.shrink(2.0), thumb_px);
+                            let mut y = frame.bottom() + 4.0;
+                            if app.s.thumb_show_name {
+                                draw_label(ui, &e.name, Rect::from_min_size(Pos2::new(rect.left() + 4.0, y), egui::vec2(cell.x - 8.0, 16.0)), sel, foc);
+                                y += 17.0;
+                            }
+                            if app.s.thumb_show_info {
+                                let info = app.b.infos.get(&e.path).map(|i| format!("{}x{}", i.width, i.height)).unwrap_or_else(|| if e.is_dir { String::new() } else { imaging::kb_size(e.size) });
+                                ui.painter().text(Pos2::new(rect.center().x, y), egui::Align2::CENTER_TOP, info, egui::FontId::proportional(11.0), pal.gray_text);
+                            }
+                        }
                         ViewMode::Thumbs => {
                             let frame = Rect::from_min_size(rect.min + egui::vec2((cell.x - img_size.x) / 2.0, 5.0), img_size);
                             if sel {
@@ -1539,7 +1642,7 @@ fn grid_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
                         ViewMode::Large => {
                             let ir = Rect::from_min_size(rect.min + egui::vec2((cell.x - img_size.x) / 2.0, 4.0), img_size);
                             draw_item_image(app, ui, idx, ir, thumb_px);
-                            if sel {
+                            if sel && !modern {
                                 ui.painter().rect_filled(ir, 0.0, pal.sel.gamma_multiply(0.35));
                             }
                             draw_label(ui, &e.name, Rect::from_min_size(Pos2::new(rect.left() + 2.0, ir.bottom() + 4.0), egui::vec2(cell.x - 4.0, 16.0)), sel, foc);
@@ -1602,11 +1705,8 @@ fn draw_label(ui: &egui::Ui, text: &str, r: Rect, sel: bool, focus: bool) {
     let t = elide(ui, text, r.width() - 4.0, &font);
     let g = ui.painter().layout_no_wrap(t, font, if sel { pal.sel_text } else { pal.text });
     let tr = Rect::from_center_size(Pos2::new(r.center().x, r.center().y), egui::vec2(g.size().x + 4.0, r.height()));
-    if sel {
-        ui.painter().rect_filled(tr, 0.0, pal.sel);
-    }
-    if focus {
-        theme::dotted_rect(ui.painter(), tr, if sel { pal.sel_text } else { pal.text });
+    if theme::classic() {
+        theme::item_bg(ui.painter(), tr, &pal, sel, false, focus);
     }
     ui.painter().galley(tr.center() - g.size() / 2.0, g, pal.text);
 }
@@ -1617,17 +1717,19 @@ fn draw_label_left(ui: &egui::Ui, text: &str, r: Rect, sel: bool, focus: bool) {
     let t = elide(ui, text, r.width() - 4.0, &font);
     let g = ui.painter().layout_no_wrap(t, font, if sel { pal.sel_text } else { pal.text });
     let tr = Rect::from_min_size(r.min, egui::vec2(g.size().x + 4.0, r.height()));
-    if sel {
-        ui.painter().rect_filled(tr, 0.0, pal.sel);
-    }
-    if focus {
-        theme::dotted_rect(ui.painter(), tr, if sel { pal.sel_text } else { pal.text });
+    if theme::classic() {
+        theme::item_bg(ui.painter(), tr, &pal, sel, false, focus);
     }
     ui.painter().galley(Pos2::new(tr.left() + 2.0, tr.center().y - g.size().y / 2.0), g, pal.text);
 }
 
 fn list_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
-    let row_h = 19.0;
+    let pal = theme::pal(ui.ctx());
+    let row_h = match theme::style() {
+        UiStyle::Classic => 19.0,
+        UiStyle::Win10 => 22.0,
+        UiStyle::Win11 => 26.0,
+    };
     let col_w = 230.0;
     let avail_h = ui.available_height() - 18.0;
     let per_col = ((avail_h / row_h).floor() as usize).max(1);
@@ -1661,7 +1763,10 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
                 }
                 let rect = Rect::from_min_size(origin + egui::vec2(c as f32 * col_w, r as f32 * row_h), egui::vec2(col_w, row_h));
                 let resp = ui.interact(rect, ui.id().with(("li", idx)), Sense::click_and_drag());
-                let ir = Rect::from_min_size(rect.min + egui::vec2(3.0, 1.5), egui::vec2(16.0, 16.0));
+                if !theme::classic() {
+                    theme::item_bg(ui.painter(), rect.shrink2(egui::vec2(2.0, 1.0)), &pal, app.b.selected.contains(&idx), resp.hovered(), app.b.focus == Some(idx));
+                }
+                let ir = Rect::from_min_size(Pos2::new(rect.left() + 5.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0));
                 draw_item_image(app, ui, idx, ir, 48);
                 let name = app.b.entries[idx].name.clone();
                 draw_label_left(ui, &name, Rect::from_min_max(Pos2::new(ir.right() + 4.0, rect.top() + 1.0), Pos2::new(rect.right() - 6.0, rect.bottom() - 1.0)), app.b.selected.contains(&idx), app.b.focus == Some(idx));
@@ -1679,7 +1784,11 @@ fn details_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
     use egui_extras::{Column, TableBuilder};
     let pal = theme::pal(ui.ctx());
     let n = app.b.entries.len();
-    let row_h = 19.0;
+    let row_h = match theme::style() {
+        UiStyle::Classic => 19.0,
+        UiStyle::Win10 => 22.0,
+        UiStyle::Win11 => 26.0,
+    };
     app.b.cols = 1;
     app.b.page_rows = ((ui.available_height() / row_h) as usize).saturating_sub(2).max(1);
     let mut items = vec![];
@@ -1714,8 +1823,15 @@ fn details_view(app: &mut App, ui: &mut egui::Ui) -> Vec<ItemCtx> {
         ] {
             h.col(|ui| {
                 let r = ui.max_rect();
-                ui.painter().rect_filled(r, 0.0, pal.face);
-                theme::bevel(ui.painter(), r, &pal, true, false);
+                if theme::classic() {
+                    ui.painter().rect_filled(r, 0.0, pal.face);
+                    theme::bevel(ui.painter(), r, &pal, true, false);
+                } else {
+                    ui.painter().rect_filled(r, 0.0, pal.window);
+                    let x = r.right() - 0.5;
+                    ui.painter().line_segment([Pos2::new(x, r.top() + 3.0), Pos2::new(x, r.bottom() - 3.0)], Stroke::new(1.0, pal.border));
+                    ui.painter().line_segment([r.left_bottom() - egui::vec2(0.0, 0.5), r.right_bottom() - egui::vec2(0.0, 0.5)], Stroke::new(1.0, pal.border));
+                }
                 let arrow = if k == Some(s.sort_key) { if s.sort_desc { " ▼" } else { " ▲" } } else { "" };
                 ui.add_space(4.0);
                 let resp = ui.add(egui::Label::new(format!("{t}{arrow}")).selectable(false).sense(Sense::click()));

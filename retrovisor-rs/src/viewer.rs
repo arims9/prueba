@@ -815,9 +815,12 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     let chrome = !app.fullscreen;
     let mut out: Vec<Action> = vec![];
     if chrome && s.viewer_toolbar {
-        egui::TopBottomPanel::top("vtoolbar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(3, 2))).show(ctx, |ui| {
-            let r = ui.max_rect();
-            theme::bevel(ui.painter(), r.expand(2.0), &pal, true, false);
+        let classic = theme::classic();
+        egui::TopBottomPanel::top("vtoolbar").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if classic { 3 } else { 6 }, 2))).show_separator_line(classic).show(ctx, |ui| {
+            if classic {
+                let r = ui.max_rect();
+                theme::bevel(ui.painter(), r.expand(2.0), &pal, true, false);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 let has = app.v.cur.is_some();
@@ -835,8 +838,8 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 vtb(ui, Icon::Actual, "Tamaño real (/)", has, (app.v.zoom - 1.0).abs() < 1e-4, Action::Zoom100, &mut out);
                 vtb(ui, Icon::Full, "Pantalla completa (F)", true, false, Action::Fullscreen, &mut out);
                 theme::toolbar_separator(ui);
-                vtb(ui, Icon::RotL, "Rotar a la izquierda ([)", has, false, Action::Transform(Op::Rot270), &mut out);
-                vtb(ui, Icon::RotR, "Rotar a la derecha (])", has, false, Action::Transform(Op::Rot90), &mut out);
+                vtb(ui, Icon::RotL, "Rotar a la izquierda (Ctrl+Mayús+J)", has, false, Action::Transform(Op::Rot270), &mut out);
+                vtb(ui, Icon::RotR, "Rotar a la derecha (Ctrl+J)", has, false, Action::Transform(Op::Rot90), &mut out);
                 theme::toolbar_separator(ui);
                 vtb(ui, Icon::Copy, "Copiar imagen (Ctrl+C)", has, false, Action::CopyImage, &mut out);
                 vtb(ui, Icon::Save, "Guardar como... (Ctrl+S)", has, false, Action::SaveAs(None), &mut out);
@@ -852,7 +855,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
         });
     }
     if chrome && s.viewer_statusbar {
-        egui::TopBottomPanel::bottom("vstatus").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(2, 2))).show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("vstatus").frame(egui::Frame::new().fill(pal.face).inner_margin(egui::Margin::symmetric(if theme::classic() { 2 } else { 6 }, 2))).show_separator_line(theme::classic()).show(ctx, |ui| {
             status(app, ui);
         });
     }
@@ -1110,7 +1113,7 @@ fn canvas(app: &mut App, ui: &mut egui::Ui, out: &mut Vec<Action>) {
             ui.close_menu();
         }
         ui.separator();
-        ui.menu_button("Zoom", |ui| {
+        theme::submenu(ui, "Zoom", |ui| {
             mitem(ui, out, Some(Icon::ZoomIn), "Acercar", "+", has, Action::ZoomIn);
             mitem(ui, out, Some(Icon::ZoomOut), "Alejar", "-", has, Action::ZoomOut);
             mitem(ui, out, Some(Icon::Fit), "Ajustar a la ventana", "*", has, Action::ZoomFit);
@@ -1127,11 +1130,11 @@ fn canvas(app: &mut App, ui: &mut egui::Ui, out: &mut Vec<Action>) {
         });
         mitem(ui, out, Some(Icon::Full), "Pantalla completa", "F", true, Action::Fullscreen);
         ui.separator();
-        ui.menu_button("Modificar", |ui| {
+        theme::submenu(ui, "Modificar", |ui| {
             mitem(ui, out, Some(Icon::Undo), "Deshacer", "Ctrl+Z", can_undo && has, Action::Undo);
             ui.separator();
-            mitem(ui, out, Some(Icon::RotL), "Rotar a la izquierda", "[", has, Action::Transform(Op::Rot270));
-            mitem(ui, out, Some(Icon::RotR), "Rotar a la derecha", "]", has, Action::Transform(Op::Rot90));
+            mitem(ui, out, Some(Icon::RotL), "Rotar a la izquierda", "Ctrl+Mayús+J", has, Action::Transform(Op::Rot270));
+            mitem(ui, out, Some(Icon::RotR), "Rotar a la derecha", "Ctrl+J", has, Action::Transform(Op::Rot90));
             mitem(ui, out, None, "Rotar 180°", "", has, Action::Transform(Op::Rot180));
             mitem(ui, out, Some(Icon::FlipH), "Voltear horizontalmente", "Ctrl+H", has, Action::Transform(Op::FlipH));
             mitem(ui, out, Some(Icon::FlipV), "Voltear verticalmente", "Ctrl+Mayús+V", has, Action::Transform(Op::FlipV));
@@ -1139,7 +1142,7 @@ fn canvas(app: &mut App, ui: &mut egui::Ui, out: &mut Vec<Action>) {
             mitem(ui, out, Some(Icon::Resize), "Redimensionar...", "Ctrl+R", has, Action::Resize);
             mitem(ui, out, Some(Icon::Crop), "Recortar a la selección", "Ctrl+X", has_sel && has, Action::Crop);
             ui.separator();
-            mitem(ui, out, Some(Icon::Adjust), "Ajustes de color...", "Ctrl+J", has, Action::Adjust);
+            mitem(ui, out, Some(Icon::Adjust), "Ajustes de color...", "Ctrl+Mayús+A", has, Action::Adjust);
             mitem(ui, out, None, "Autocontraste", "", has, Action::ApplyFilter(FilterOp::AutoContrast));
             mitem(ui, out, None, "Escala de grises", "", has, Action::ApplyFilter(FilterOp::Gray));
             mitem(ui, out, None, "Negativo", "", has, Action::ApplyFilter(FilterOp::Negative));
@@ -1155,7 +1158,7 @@ fn canvas(app: &mut App, ui: &mut egui::Ui, out: &mut Vec<Action>) {
         mitem(ui, out, Some(Icon::Save), "Guardar como...", "Ctrl+S", has, Action::SaveAs(None));
         mitem(ui, out, Some(Icon::SaveMoz), "Guardar como JPEG MozJPEG...", "Ctrl+Mayús+S", has, Action::SaveAs(Some(SaveFormat::MozJpeg)));
         mitem(ui, out, Some(Icon::Print), "Imprimir...", "Ctrl+P", has, Action::Print);
-        ui.menu_button("Fondo de escritorio", |ui| {
+        theme::submenu(ui, "Fondo de escritorio", |ui| {
             mitem(ui, out, None, "Centrado", "", true, Action::Wallpaper(WallMode::Center));
             mitem(ui, out, None, "Mosaico", "Ctrl+W", true, Action::Wallpaper(WallMode::Tile));
             mitem(ui, out, None, "Ajustado (llenar)", "", true, Action::Wallpaper(WallMode::Fill));
@@ -1168,7 +1171,7 @@ fn canvas(app: &mut App, ui: &mut egui::Ui, out: &mut Vec<Action>) {
         mitem(ui, out, Some(Icon::Delete), "Eliminar", "Supr", has, Action::Delete(false));
         mitem(ui, out, Some(Icon::Props), "Propiedades...", "Alt+Intro", has, Action::Props);
         ui.separator();
-        ui.menu_button("Ver", |ui| {
+        theme::submenu(ui, "Ver", |ui| {
             mcheck(ui, out, tbv, "Barra de herramientas", "Ctrl+T", Action::ToggleToolbar);
             mcheck(ui, out, sbv, "Barra de estado", "Ctrl+B", Action::ToggleStatus);
             mcheck(ui, out, show_info, "Mostrar información", "I", Action::VInfo);

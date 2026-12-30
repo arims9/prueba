@@ -72,6 +72,8 @@ pub enum Action {
     ToggleStatus,
     ToggleTree,
     TogglePreview,
+    TogglePreviewSide,
+    SetStyle(crate::settings::UiStyle),
     SetMode(ViewMode),
     SetSort(SortKey),
     ToggleSortDesc,
@@ -147,6 +149,8 @@ pub struct JobState {
     pub finished: bool,
     pub cancel: bool,
     pub saved_bytes: i64,
+    /// cerrar el cuadro de progreso al terminar si no hubo errores
+    pub auto_close: bool,
 }
 
 pub type JobHandle = Arc<Mutex<JobState>>;
@@ -170,7 +174,7 @@ pub struct App {
     pub viewer_only: bool,
     pub app_icon: Option<egui::TextureHandle>,
     last_title: String,
-    applied_theme: Option<(bool, f32)>,
+    applied_theme: Option<(bool, f32, crate::settings::UiStyle)>,
     started: Instant,
 }
 
@@ -269,9 +273,9 @@ impl App {
 
     pub fn apply_theme(&mut self, ctx: &egui::Context) {
         let dark = self.effective_dark(ctx);
-        let key = (dark, self.s.ui_scale);
+        let key = (dark, self.s.ui_scale, self.s.style);
         if self.applied_theme != Some(key) {
-            theme::apply(ctx, dark, self.s.ui_scale);
+            theme::apply(ctx, self.s.style, dark, self.s.ui_scale);
             self.applied_theme = Some(key);
             self.dark = dark;
         }
@@ -406,6 +410,8 @@ impl App {
             if browser {
                 // primero las combinaciones con más modificadores
                 k(cs, Key::D, Action::ToggleDark, &mut out);
+                k(cs, Key::J, Action::QuickRotate(Op::Rot270), &mut out);
+                k(cs, Key::P, Action::TogglePreviewSide, &mut out);
                 k(cs, Key::R, Action::RenameSeries, &mut out);
                 k(cs, Key::M, Action::CopyTo, &mut out);
                 k(cs, Key::A, Action::SelectImages, &mut out);
@@ -443,6 +449,7 @@ impl App {
                 k(ctrl, Key::S, Action::Slideshow, &mut out);
                 k(ctrl, Key::D, Action::AddFavorite, &mut out);
                 k(ctrl, Key::F, Action::Convert, &mut out);
+                k(ctrl, Key::J, Action::QuickRotate(Op::Rot90), &mut out);
                 k(ctrl, Key::R, Action::RotateDlg, &mut out);
                 k(ctrl, Key::OpenBracket, Action::QuickRotate(Op::Rot270), &mut out);
                 k(ctrl, Key::CloseBracket, Action::QuickRotate(Op::Rot90), &mut out);
@@ -465,11 +472,13 @@ impl App {
                 k(cs, Key::D, Action::ToggleDark, &mut out);
                 k(cs, Key::S, Action::SaveAs(Some(SaveFormat::MozJpeg)), &mut out);
                 k(cs, Key::V, Action::Transform(Op::FlipV), &mut out);
+                k(cs, Key::J, Action::Transform(Op::Rot270), &mut out);
+                k(cs, Key::A, Action::Adjust, &mut out);
                 k(alt, Key::Enter, Action::Props, &mut out);
                 k(ctrl, Key::H, Action::Transform(Op::FlipH), &mut out);
                 k(ctrl, Key::R, Action::Resize, &mut out);
                 k(ctrl, Key::X, Action::Crop, &mut out);
-                k(ctrl, Key::J, Action::Adjust, &mut out);
+                k(ctrl, Key::J, Action::Transform(Op::Rot90), &mut out);
                 k(ctrl, Key::Z, Action::Undo, &mut out);
                 k(ctrl, Key::C, Action::CopyImage, &mut out);
                 k(ctrl, Key::V, Action::PasteImage, &mut out);
@@ -562,6 +571,12 @@ impl App {
                 self.apply_theme(ctx);
                 self.refresh();
                 self.v.apply_settings(&self.s);
+                self.s.save();
+            }
+            Action::SetStyle(st) => {
+                self.s.style = st;
+                self.applied_theme = None;
+                self.apply_theme(ctx);
                 self.s.save();
             }
             Action::ToggleDark => {
@@ -837,29 +852,7 @@ impl App {
 }
 
 fn egui_extras_install(ctx: &egui::Context) {
-    // tipografía: la predeterminada de egui cubre el español; se añade una de respaldo del sistema
-    let mut fonts = egui::FontDefinitions::default();
-    let candidates: &[&str] = if cfg!(windows) {
-        &["C:\\Windows\\Fonts\\tahoma.ttf", "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"]
-    } else {
-        &[
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        ]
-    };
-    for c in candidates {
-        if let Ok(data) = std::fs::read(c) {
-            fonts.font_data.insert("sistema".into(), Arc::new(egui::FontData::from_owned(data)));
-            // primera opción: la del sistema (más parecida a la interfaz clásica)
-            fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "sistema".into());
-            fonts.families.entry(egui::FontFamily::Monospace).or_default().push("sistema".into());
-            break;
-        }
-    }
-    ctx.set_fonts(fonts);
+    // las tipografías las instala theme::apply según el estilo
     ctx.options_mut(|o| {
         o.zoom_with_keyboard = false;
     });
