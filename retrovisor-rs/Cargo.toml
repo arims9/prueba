@@ -1,0 +1,38 @@
+[package]
+name = "retrovisor"
+version = "2.0.0"
+edition = "2021"
+description = "Visor y explorador de imágenes con interfaz clásica"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui_extras = { version = "0.31", default-features = false }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "tga", "tiff", "webp", "qoi", "dds", "hdr", "rayon"] }
+mozjpeg = "0.10"
+mozjpeg-sys = "2"
+pcx = "0.2"
+kamadak-exif = "0.6"
+trash = "5"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crossbeam-channel = "0.5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rand = "0.8"
+natord = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_UI_Shell"] }
+
+[build-dependencies]
+cc = "1"
+embed-resource = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lanzador interno del AppImage de RetroVisor.
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="${APPDIR:-$HERE}"
+exec "$APPDIR/usr/bin/retrovisor" "$@"
