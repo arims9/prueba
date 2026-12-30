@@ -10,6 +10,7 @@ use crate::theme::{self, btn, Icon};
 use crate::viewer::ViewerState;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, RichText, Sense, Stroke};
 use image::{DynamicImage, GenericImageView};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -186,59 +187,256 @@ impl BatchResizeState {
 pub struct RenameSeriesState {
     pub paths: Vec<PathBuf>,
     pub template: String,
+    pub ext_template: String,
     pub start: u32,
+    pub step: u32,
+    pub case: NameCase,
     pub lower_ext: bool,
+    pub find: String,
+    pub replace: String,
+    pub match_case: bool,
+    exif_dates: HashMap<PathBuf, String>,
+    sizes: HashMap<PathBuf, String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NameCase {
+    Keep,
+    Lower,
+    Upper,
+    Title,
+}
+
+/// Resultado de aplicar la plantilla a un archivo.
+pub struct NewName {
+    pub name: String,
+    /// motivo por el que no se puede usar (vacío si es válido)
+    pub problem: String,
 }
 
 impl RenameSeriesState {
     pub fn new(paths: Vec<PathBuf>) -> Self {
-        RenameSeriesState { paths, template: "Imagen ###".into(), start: 1, lower_ext: true }
+        RenameSeriesState {
+            paths,
+            template: "*".into(),
+            ext_template: "*".into(),
+            start: 1,
+            step: 1,
+            case: NameCase::Keep,
+            lower_ext: false,
+            find: String::new(),
+            replace: String::new(),
+            match_case: false,
+            exif_dates: HashMap::new(),
+            sizes: HashMap::new(),
+        }
     }
 
-    pub fn new_names(&self) -> Vec<String> {
-        let digits = self.template.chars().filter(|&c| c == '#').count();
-        self.paths
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let n = self.start as usize + i;
-                let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let date = std::fs::metadata(p)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(|t| {
-                        let d: chrono::DateTime<chrono::Local> = t.into();
-                        d.format("%Y-%m-%d").to_string()
-                    })
-                    .unwrap_or_default();
-                let mut out = String::new();
-                let mut hashes_done = false;
-                for c in self.template.chars() {
-                    match c {
-                        '#' => {
-                            if !hashes_done {
-                                out.push_str(&format!("{:0width$}", n, width = digits.max(1)));
-                                hashes_done = true;
-                            }
-                        }
-                        '*' => out.push_str(&stem),
-                        '?' => out.push_str(&date),
-                        c => out.push(c),
+    fn exif_date(&mut self, p: &Path) -> String {
+        if let Some(d) = self.exif_dates.get(p) {
+            return d.clone();
+        }
+        let d = imaging::exif_table(p)
+            .into_iter()
+            .find(|(k, _)| k == "DateTimeOriginal")
+            .or_else(|| imaging::exif_table(p).into_iter().find(|(k, _)| k == "DateTime"))
+            .map(|(_, v)| {
+                // «2024-05-01 10:20:30» o «2024:05:01 10:20:30» → 2024-05-01
+                let v = v.trim_matches('"').to_string();
+                v.get(..10).unwrap_or(&v).replace(':', "-")
+            })
+            .unwrap_or_else(|| mod_date(p, "%Y-%m-%d"));
+        self.exif_dates.insert(p.to_path_buf(), d.clone());
+        d
+    }
+
+    fn size_text(&mut self, p: &Path) -> String {
+        if let Some(d) = self.sizes.get(p) {
+            return d.clone();
+        }
+        let i = imaging::read_info(p);
+        let t = if i.ok { format!("{}x{}", i.width, i.height) } else { String::new() };
+        self.sizes.insert(p.to_path_buf(), t.clone());
+        t
+    }
+
+    /// Expande la plantilla para el archivo número `i` de la lista.
+    fn expand(&mut self, i: usize, p: &Path) -> String {
+        let n = self.start as u64 + i as u64 * self.step.max(1) as u64;
+        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+        let folder = p.parent().and_then(|d| d.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let chars: Vec<char> = self.template.chars().collect();
+        let mut out = String::new();
+        let mut k = 0;
+        while k < chars.len() {
+            let c = chars[k];
+            match c {
+                '#' => {
+                    let mut w = 0;
+                    while k < chars.len() && chars[k] == '#' {
+                        w += 1;
+                        k += 1;
+                    }
+                    out.push_str(&format!("{:0w$}", n, w = w));
+                    continue;
+                }
+                '*' => out.push_str(&stem),
+                '?' => {
+                    // como en «ren» de Windows: conserva el carácter de esa posición
+                    let pos = out.chars().count();
+                    if let Some(ch) = stem.chars().nth(pos) {
+                        out.push(ch);
                     }
                 }
-                if digits == 0 {
-                    out.push_str(&format!(" {n}"));
+                '[' => {
+                    if let Some(end) = chars[k..].iter().position(|&ch| ch == ']') {
+                        let tok: String = chars[k + 1..k + end].iter().collect();
+                        if let Some(v) = self.token(&tok, p, &stem, &ext, &folder, n) {
+                            out.push_str(&v);
+                            k += end + 1;
+                            continue;
+                        }
+                    }
+                    out.push('[');
                 }
-                let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
-                let ext = if self.lower_ext { ext.to_lowercase() } else { ext };
-                if ext.is_empty() {
-                    out
+                c => out.push(c),
+            }
+            k += 1;
+        }
+        out
+    }
+
+    fn token(&mut self, tok: &str, p: &Path, stem: &str, ext: &str, folder: &str, n: u64) -> Option<String> {
+        let up = tok.to_uppercase();
+        Some(match up.as_str() {
+            "N" => stem.to_string(),
+            "E" => ext.to_string(),
+            "P" => folder.to_string(),
+            "C" => n.to_string(),
+            "F" => mod_date(p, "%Y-%m-%d"),
+            "H" => mod_date(p, "%H-%M-%S"),
+            "X" => self.exif_date(p),
+            "R" => self.size_text(p),
+            _ => {
+                // [N2-5] = caracteres 2 a 5 del nombre; [N3] = desde el 3.º; [N-4] = los 4 últimos
+                let rest = up.strip_prefix('N')?;
+                let sc: Vec<char> = stem.chars().collect();
+                let len = sc.len();
+                let (a, b) = if let Some(t) = rest.strip_prefix('-') {
+                    let k: usize = t.parse().ok()?;
+                    (len.saturating_sub(k), len)
+                } else if let Some((x, y)) = rest.split_once('-') {
+                    let x: usize = x.parse().ok()?;
+                    let y: usize = y.parse().ok()?;
+                    (x.max(1) - 1, y.min(len))
                 } else {
-                    format!("{out}.{ext}")
+                    let x: usize = rest.parse().ok()?;
+                    (x.max(1) - 1, len)
+                };
+                if a >= b {
+                    String::new()
+                } else {
+                    sc[a..b].iter().collect()
                 }
+            }
+        })
+    }
+
+    pub fn new_names(&mut self) -> Vec<NewName> {
+        let paths = self.paths.clone();
+        let mut names: Vec<String> = vec![];
+        for (i, p) in paths.iter().enumerate() {
+            let mut base = self.expand(i, p);
+            if !self.find.is_empty() {
+                base = replace_text(&base, &self.find, &self.replace, self.match_case);
+            }
+            base = match self.case {
+                NameCase::Keep => base,
+                NameCase::Lower => base.to_lowercase(),
+                NameCase::Upper => base.to_uppercase(),
+                NameCase::Title => title_case(&base),
+            };
+            let orig_ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+            let et = self.ext_template.trim().trim_start_matches('.');
+            let mut ext = if et.is_empty() { orig_ext.clone() } else { et.replace('*', &orig_ext) };
+            if self.lower_ext {
+                ext = ext.to_lowercase();
+            }
+            names.push(if ext.is_empty() { base } else { format!("{base}.{ext}") });
+        }
+        // validar
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for n in &names {
+            *count.entry(n.to_lowercase()).or_default() += 1;
+        }
+        names
+            .into_iter()
+            .zip(paths.iter())
+            .map(|(name, p)| {
+                let dir = p.parent().unwrap_or(Path::new("."));
+                let target = dir.join(&name);
+                let stem_empty = Path::new(&name).file_stem().map(|s| s.is_empty()).unwrap_or(true);
+                let problem = if name.trim().is_empty() || stem_empty || name.starts_with('.') && name.len() <= 1 {
+                    "nombre vacío".to_string()
+                } else if name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '\0')) {
+                    "carácter no permitido".to_string()
+                } else if count.get(&name.to_lowercase()).copied().unwrap_or(0) > 1 {
+                    "nombre repetido (añada # para numerar)".to_string()
+                } else if target.exists() && !self.paths.iter().any(|q| q == &target || q.to_string_lossy().to_lowercase() == target.to_string_lossy().to_lowercase()) {
+                    "ya existe en la carpeta".to_string()
+                } else {
+                    String::new()
+                };
+                NewName { name, problem }
             })
             .collect()
     }
+}
+
+fn mod_date(p: &Path, fmt: &str) -> String {
+    std::fs::metadata(p)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| {
+            let d: chrono::DateTime<chrono::Local> = t.into();
+            d.format(fmt).to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn replace_text(s: &str, find: &str, rep: &str, match_case: bool) -> String {
+    if match_case {
+        return s.replace(find, rep);
+    }
+    let ls = s.to_lowercase();
+    let lf = find.to_lowercase();
+    if lf.is_empty() || ls.len() != s.len() {
+        return s.replace(find, rep);
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(pos) = ls[i..].find(&lf) {
+        out.push_str(&s[i..i + pos]);
+        out.push_str(rep);
+        i += pos + lf.len();
+    }
+    out.push_str(&s[i..]);
+    out
+}
+
+fn title_case(s: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in s.chars() {
+        if start {
+            out.extend(c.to_uppercase());
+        } else {
+            out.extend(c.to_lowercase());
+        }
+        start = !c.is_alphanumeric();
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2454,64 +2652,127 @@ fn rename_series_ui(app: &mut App, ctx: &egui::Context, id: &str, st: &mut Renam
     let mut res = None;
     let pal = theme::pal(ctx);
     let names = st.new_names();
-    let (_, w) = window(ctx, id, "Renombrar en serie", 560.0, |ui| {
+    let bad = names.iter().filter(|n| !n.problem.is_empty()).count();
+    let changed = names.iter().zip(st.paths.iter()).filter(|(n, p)| n.name != fileops::file_name(p)).count();
+    let title = format!("Renombrar {} archivos", st.paths.len());
+    let (_, w) = window(ctx, id, &title, 640.0, |ui| {
+        let mut insert: Option<&str> = None;
         egui::Grid::new("rsg").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label("Plantilla:");
-            ui.add(egui::TextEdit::singleline(&mut st.template).desired_width(300.0));
+            ui.label("Nombre:");
+            let te = ui.add(egui::TextEdit::singleline(&mut st.template).desired_width(330.0).hint_text("p. ej.  Vacaciones ###"));
+            if st.paths.len() > 1 && !ui.memory(|m| m.focused().is_some()) {
+                te.request_focus();
+            }
             ui.end_row();
-            ui.label("Empezar en:");
-            ui.add(egui::DragValue::new(&mut st.start).range(0..=999_999));
+            ui.label("");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (t, tip) in [
+                    ("*", "Nombre original"),
+                    ("###", "Contador (tantas cifras como #)"),
+                    ("[N1-3]", "Caracteres 1 a 3 del nombre original"),
+                    ("[F]", "Fecha de modificación (AAAA-MM-DD)"),
+                    ("[X]", "Fecha de la foto según EXIF"),
+                    ("[H]", "Hora de modificación (HH-MM-SS)"),
+                    ("[R]", "Resolución (ancho x alto)"),
+                    ("[P]", "Nombre de la carpeta"),
+                ] {
+                    if ui.add(egui::Button::new(RichText::new(t).monospace()).small()).on_hover_text(tip).clicked() {
+                        insert = Some(t);
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label("Extensión:");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut st.ext_template).desired_width(80.0));
+                ui.colored_label(pal.gray_text, "* = la original");
+                ui.checkbox(&mut st.lower_ext, "en minúsculas");
+            });
+            ui.end_row();
+            ui.label("Contador:");
+            ui.horizontal(|ui| {
+                ui.label("empezar en");
+                ui.add(egui::DragValue::new(&mut st.start).range(0..=9_999_999));
+                ui.label("incremento");
+                ui.add(egui::DragValue::new(&mut st.step).range(1..=1000));
+            });
+            ui.end_row();
+            ui.label("Buscar:");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut st.find).desired_width(140.0));
+                ui.label("reemplazar por");
+                ui.add(egui::TextEdit::singleline(&mut st.replace).desired_width(140.0));
+                ui.checkbox(&mut st.match_case, "Aa");
+            });
+            ui.end_row();
+            ui.label("Mayúsculas:");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.case, NameCase::Keep, "sin cambios");
+                ui.radio_value(&mut st.case, NameCase::Lower, "minúsculas");
+                ui.radio_value(&mut st.case, NameCase::Upper, "MAYÚSCULAS");
+                ui.radio_value(&mut st.case, NameCase::Title, "Tipo Título");
+            });
             ui.end_row();
         });
-        ui.colored_label(pal.gray_text, "#  = número (### → 001)     *  = nombre original     ?  = fecha");
-        ui.checkbox(&mut st.lower_ext, "Extensión en minúsculas");
+        if let Some(t) = insert {
+            st.template.push_str(t);
+        }
+        ui.colored_label(
+            pal.gray_text,
+            "*  nombre original     #  contador (### → 001)     ?  conserva esa letra del original\n[N2-5]  letras 2 a 5     [N-4]  últimas 4     [F] fecha    [X] fecha EXIF    [R] resolución",
+        );
         ui.add_space(4.0);
-        ui.label("Vista previa:");
         theme::sunken_frame(ui, pal.window, |ui| {
-            egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
-                egui::Grid::new("rsp").num_columns(3).spacing([8.0, 2.0]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::Grid::new("rsp").num_columns(3).spacing([10.0, 3.0]).striped(true).show(ui, |ui| {
+                    ui.label(RichText::new("Nombre actual").strong());
+                    ui.label("");
+                    ui.label(RichText::new("Nombre nuevo").strong());
+                    ui.end_row();
                     for (p, n) in st.paths.iter().zip(names.iter()) {
                         ui.label(fileops::file_name(p));
                         ui.label("→");
-                        ui.label(n);
+                        if n.problem.is_empty() {
+                            ui.label(&n.name);
+                        } else {
+                            ui.colored_label(Color32::from_rgb(0xD0, 0x30, 0x30), format!("{}   ({})", n.name, n.problem));
+                        }
                         ui.end_row();
                     }
                 });
             });
         });
+        ui.horizontal(|ui| {
+            if bad > 0 {
+                ui.colored_label(Color32::from_rgb(0xD0, 0x30, 0x30), format!("{bad} nombre(s) no válido(s)"));
+            } else {
+                ui.colored_label(pal.gray_text, format!("Cambiarán {changed} de {} nombres", st.paths.len()));
+            }
+        });
         buttons_right(ui, |ui| {
             if ui.add(btn("Cancelar")).clicked() {
                 res = Some(false);
             }
-            if ui.add(btn("Renombrar").default_btn()).clicked() {
+            let ok = bad == 0 && changed > 0;
+            if ui.add(btn("Renombrar").default_btn().enabled(ok)).clicked() || (ok && enter_pressed(ui)) {
                 res = Some(true);
             }
         });
     });
     if res == Some(true) {
-        // comprobar duplicados y conflictos con archivos ajenos a la serie
-        let mut seen = std::collections::HashSet::new();
-        for n in &names {
-            if !seen.insert(n.to_lowercase()) {
-                app.error("Renombrar en serie", format!("La plantilla genera nombres repetidos («{n}»). Añada # para numerar."));
-                return true;
-            }
-        }
+        let names: Vec<String> = names.into_iter().map(|n| n.name).collect();
         let dir = st.paths[0].parent().unwrap_or(Path::new(".")).to_path_buf();
-        for n in &names {
-            let t = dir.join(n);
-            if t.exists() && !st.paths.contains(&t) {
-                app.error("Renombrar en serie", format!("Ya existe «{n}» en la carpeta."));
-                return true;
-            }
-        }
         // dos fases para permitir permutaciones de nombres
         let mut temps = vec![];
         let mut descs = fileops::read_descriptions(&dir);
         for (i, p) in st.paths.iter().enumerate() {
+            if fileops::file_name(p) == names[i] {
+                continue;
+            }
             let tmp = p.with_file_name(format!(".rv-ren-{}-{i}", std::process::id()));
             if let Err(e) = std::fs::rename(p, &tmp) {
-                app.error("Renombrar en serie", format!("{}: {e}", fileops::file_name(p)));
+                app.error("Renombrar por lotes", format!("{}: {e}", fileops::file_name(p)));
                 for (orig, t) in temps.iter() {
                     let _ = std::fs::rename(t, orig);
                 }
@@ -2520,8 +2781,10 @@ fn rename_series_ui(app: &mut App, ctx: &egui::Context, id: &str, st: &mut Renam
             temps.push((p.clone(), tmp));
         }
         let mut errors = vec![];
-        for ((orig, tmp), n) in temps.iter().zip(names.iter()) {
-            let target = dir.join(n);
+        for (orig, tmp) in temps.iter() {
+            let i = st.paths.iter().position(|q| q == orig).unwrap_or(0);
+            let n = &names[i];
+            let target = orig.parent().unwrap_or(&dir).join(n);
             if let Err(e) = std::fs::rename(tmp, &target) {
                 let _ = std::fs::rename(tmp, orig);
                 errors.push(format!("{}: {e}", fileops::file_name(orig)));
@@ -2535,9 +2798,9 @@ fn rename_series_ui(app: &mut App, ctx: &egui::Context, id: &str, st: &mut Renam
         let _ = fileops::write_descriptions(&dir, &descs);
         app.refresh();
         if !errors.is_empty() {
-            app.error("Renombrar en serie", errors.join("\n"));
+            app.error("Renombrar por lotes", errors.join("\n"));
         } else {
-            app.status = format!("{} archivo(s) renombrado(s)", names.len());
+            app.status = format!("{} archivo(s) renombrado(s)", temps.len());
         }
         return false;
     }
@@ -2741,8 +3004,8 @@ pub const SHORTCUTS_BROWSER: &[(&str, &str)] = &[
     ("Ctrl+X / C / V", "Cortar / copiar / pegar"),
     ("Supr", "Eliminar (papelera)"),
     ("Mayús+Supr", "Eliminar definitivamente"),
-    ("F2", "Renombrar"),
-    ("Ctrl+Mayús+R", "Renombrar en serie"),
+    ("F2", "Renombrar (con varios seleccionados: por lotes, con * y ###)"),
+    ("Ctrl+Mayús+R", "Renombrar por lotes"),
     ("Ctrl+Mayús+M", "Copiar a carpeta"),
     ("Ctrl+M", "Mover a carpeta"),
     ("Ctrl+A", "Seleccionar todo"),

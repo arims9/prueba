@@ -541,6 +541,13 @@ pub fn run_action(app: &mut App, ctx: &egui::Context, a: Action) {
                 app.do_delete(&sel, false);
             }
         }
+        Action::Rename if b.selected.len() > 1 => {
+            // varios archivos: renombrado por lotes con comodines
+            let sel = b.selected_paths().into_iter().filter(|p| p.is_file()).collect::<Vec<_>>();
+            if !sel.is_empty() {
+                app.dialogs.push(Dialog::RenameSeries(dialogs::RenameSeriesState::new(sel)));
+            }
+        }
         Action::Rename => {
             let Some(p) = b.focus_path().filter(|_| !b.selected.is_empty()) else { return };
             app.dialogs.push(Dialog::rename(&p));
@@ -548,7 +555,7 @@ pub fn run_action(app: &mut App, ctx: &egui::Context, a: Action) {
         Action::RenameSeries => {
             let sel = b.selected_paths().into_iter().filter(|p| p.is_file()).collect::<Vec<_>>();
             if sel.is_empty() {
-                app.message("Renombrar en serie", "Seleccione los archivos que quiere renombrar.");
+                app.message("Renombrar por lotes", "Seleccione los archivos que quiere renombrar.");
             } else {
                 app.dialogs.push(Dialog::RenameSeries(dialogs::RenameSeriesState::new(sel)));
             }
@@ -934,7 +941,7 @@ fn menus(app: &mut App, ui: &mut egui::Ui) {
         mi(ui, Some(Icon::Delete), "Eliminar", "Supr", has_sel, &mut out, Action::Delete(false));
         mi(ui, None, "Eliminar definitivamente", "Mayús+Supr", has_sel, &mut out, Action::Delete(true));
         mi(ui, Some(Icon::Rename), "Renombrar", "F2", has_sel, &mut out, Action::Rename);
-        mi(ui, None, "Renombrar en serie...", "Ctrl+Mayús+R", has_sel, &mut out, Action::RenameSeries);
+        mi(ui, None, "Renombrar varios (por lotes)...", "Ctrl+Mayús+R", has_sel, &mut out, Action::RenameSeries);
         ui.separator();
         mi(ui, Some(Icon::Copy), "Copiar a carpeta...", "Ctrl+Mayús+M", has_sel, &mut out, Action::CopyTo);
         mi(ui, Some(Icon::Folder), "Mover a carpeta...", "Ctrl+M", has_sel, &mut out, Action::MoveTo);
@@ -1111,7 +1118,12 @@ fn address_bar(app: &mut App, ui: &mut egui::Ui) {
         });
         let _ = r;
         let pid = ui.make_persistent_id("recent-pop");
-        let br = ui.add(theme::btn("▾").min_w(30.0)).on_hover_text("Carpetas recientes");
+        let br = ui.add(theme::btn("").min_w(30.0)).on_hover_text("Carpetas recientes");
+        {
+            let c = br.rect.center();
+            let col = theme::pal(ui.ctx()).text;
+            ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 2.5)], col, Stroke::NONE));
+        }
         if br.clicked() {
             ui.memory_mut(|m| m.toggle_popup(pid));
         }
@@ -1354,17 +1366,36 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
     let img_h = (avail.height() - 40.0).max(40.0);
     let area = Rect::from_min_size(avail.min + egui::vec2(4.0, 4.0), egui::vec2(avail.width() - 8.0, img_h - 8.0));
     if e.is_image {
-        let size = 256;
+        // la vista previa se decodifica a la resolución real del panel (en píxeles
+        // físicos), por escalones para no recargar con cada pequeño cambio de tamaño
         let ctx = ui.ctx().clone();
-        if let Some(th) = app.thumb(&ctx, &e.path, size) {
-            if let Some(t) = &th.tex {
+        let ppp = ctx.pixels_per_point();
+        let need = (area.width().max(area.height()) * ppp).ceil() as u32;
+        let size = [256u32, 384, 512, 640, 768, 1024, 1280, 1536, 2048, 2560].into_iter().find(|&s| s >= need).unwrap_or(2560);
+        // liberar las previsualizaciones grandes de otros archivos
+        let cur = e.path.clone();
+        app.thumb_tex.retain(|(p, s), _| *s <= 400 || *p == cur);
+        let _ = app.thumb(&ctx, &e.path, size);
+        // mientras llega, mostrar la mayor ya disponible de este archivo
+        let best = app
+            .thumb_tex
+            .iter()
+            .filter(|((p, _), t)| *p == cur && t.tex.is_some())
+            .max_by_key(|((_, s), _)| if *s <= size { *s as i64 } else { size as i64 - *s as i64 })
+            .map(|(_, t)| (t.tex.clone().unwrap(), t.info.clone()));
+        let failed = app.thumb_tex.get(&(cur.clone(), size)).map(|t| t.tex.is_none()).unwrap_or(false);
+        if let Some((t, info)) = best {
+            {
                 let ts = t.size_vec2();
-                let sc = (area.width() / ts.x).min(area.height() / ts.y).min(if th.info.width > 0 { th.info.width as f32 / ts.x } else { 1.0 }).min(2.0);
+                // tamaño real de la imagen en puntos (no ampliar por encima del 100 %)
+                let full = if info.width > 0 && info.height > 0 { egui::vec2(info.width as f32, info.height as f32) / ppp } else { ts / ppp };
+                let sc = (area.width() / ts.x).min(area.height() / ts.y).min(full.x.max(full.y) / ts.x.max(ts.y));
                 let r = Rect::from_center_size(area.center(), ts * sc);
+                let r = Rect::from_min_size((r.min.to_vec2() * ppp).round().to_pos2() / ppp, (r.size() * ppp).round() / ppp);
                 ui.painter().image(t.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-            } else {
-                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "No se puede mostrar", egui::FontId::proportional(12.0), pal.gray_text);
             }
+        } else if failed {
+            ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "No se puede mostrar", egui::FontId::proportional(12.0), pal.gray_text);
         } else {
             ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "Cargando...", egui::FontId::proportional(12.0), pal.gray_text);
         }
@@ -1518,13 +1549,16 @@ fn draw_item_image(app: &mut App, ui: &egui::Ui, idx: usize, r: Rect, thumb_size
     let e = app.b.entries[idx].clone();
     if e.is_image {
         let ctx = ui.ctx().clone();
-        match app.thumb(&ctx, &e.path, thumb_size) {
+        // pedir la miniatura en píxeles físicos (pantallas con escala > 100 %)
+        let ppp = ctx.pixels_per_point();
+        let px = ((thumb_size as f32 * ppp).round() as u32).max(16);
+        match app.thumb(&ctx, &e.path, px) {
             Some(th) => {
                 if let Some(t) = &th.tex {
-                    let ts = t.size_vec2();
+                    let ts = t.size_vec2() / ppp;
                     let sc = (r.width() / ts.x).min(r.height() / ts.y).min(1.0);
                     let ir = Rect::from_center_size(r.center(), ts * sc);
-                    let ir = Rect::from_min_size(ir.min.round(), ir.size().round());
+                    let ir = Rect::from_min_size((ir.min.to_vec2() * ppp).round().to_pos2() / ppp, (ir.size() * ppp).round() / ppp);
                     ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                 } else {
                     // imagen dañada o formato no compatible

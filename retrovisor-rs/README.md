@@ -52,6 +52,16 @@ o `%APPDATA%\retrovisor\retrovisor.json` (Windows).
   árbol de carpetas: *Ver → Vista previa a la derecha*, `Ctrl+Mayús+P` o clic
   derecho sobre el título del panel. Los dos paneles laterales se pueden
   ensanchar arrastrando su borde.
+* **Renombrar por lotes:** seleccione varios archivos y pulse `F2` (o
+  `Ctrl+Mayús+R`). La plantilla admite `*` (nombre original), `###` (contador
+  con ceros: 001, 002...), `?` (conserva esa letra del original), `[N2-5]` /
+  `[N-4]` (parte del nombre), `[F]` fecha, `[H]` hora, `[X]` fecha EXIF de la
+  foto, `[R]` resolución y `[P]` carpeta; además, extensión nueva, contador
+  con inicio e incremento, buscar y reemplazar, y mayúsculas/minúsculas. La
+  lista muestra el resultado antes de aplicarlo y marca en rojo los nombres
+  repetidos o que ya existen.
+* **Vista previa nítida:** se decodifica a la resolución real del panel
+  (también en pantallas con escala 125-200 %), no a partir de la miniatura.
 * **Rotar con `Ctrl+J`** (derecha) y `Ctrl+Mayús+J` (izquierda), en el
   explorador (sin pérdida, sobre las imágenes seleccionadas) y en el visor.
   Los ajustes de color del visor pasan a `Ctrl+Mayús+A`.

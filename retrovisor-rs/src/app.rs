@@ -349,7 +349,8 @@ impl App {
                 size,
                 gen: self.thumbs.gen(),
                 autorotate: self.s.exif_autorotate,
-                use_cache: self.s.thumb_cache,
+                // las previsualizaciones grandes no se guardan en la caché de disco
+                use_cache: self.s.thumb_cache && size <= 400,
             });
         }
         let _ = ctx;
@@ -373,7 +374,9 @@ impl App {
             }
             let tex = d.image.map(|img| {
                 let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-                ctx.load_texture(format!("th:{}:{}", d.path.display(), d.size), ci, egui::TextureOptions::LINEAR)
+                // con mipmaps la imagen reducida en pantalla sigue nítida y sin dientes
+                let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+                ctx.load_texture(format!("th:{}:{}", d.path.display(), d.size), ci, opts)
             });
             if d.info.ok {
                 self.b.infos.insert(d.path.clone(), d.info.clone());
