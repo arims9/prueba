@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cambiar fecha de imágenes
+Comment=Cambia la fecha de las imágenes de una carpeta
+Exec=cambiar-fecha %f
+Icon=cambiar-fecha
+Categories=Utility;
+Terminal=false
