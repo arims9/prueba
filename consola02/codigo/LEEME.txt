@@ -1,0 +1,47 @@
+CYBERPUNK SYSTEM MONITOR - versión Rust
+Basado en el monitor en Python de Ariel M.S. (2025)
+
+INSTALACIÓN
+  Windows:     descomprimir el zip y abrir cyber-monitor.exe. No instala nada.
+               Si SmartScreen avisa (el .exe no está firmado): "Más información"
+               y "Ejecutar de todas formas".
+  Linux Mint:  doble clic en el .deb (queda en el menú, en Herramientas del
+               sistema), o descomprimir el .tar.gz y ejecutar ./cyber-monitor
+
+TECLAS
+  M / Tab / F1 / clic derecho   menú con todos los estilos, colores y opciones
+  E, Shift+E    estilo siguiente / anterior
+  C, Shift+C    color siguiente / anterior
+  R             combinación al azar
+  F / L         cambiar fondo / tipo de letra
+  + / - / 0     tamaño de letra / automático (también Ctrl + rueda)
+  A             animación sí / no (en "no" consume menos)
+  T             ventana siempre encima
+  S             sonido sí / no (el volumen está en el menú)
+  F11           pantalla completa sí / no (también se sale con Esc)
+  Rueda, RePág, AvPág   desplazar, si el contenido no entra
+  Las palabras de la barra inferior también se pueden clickear.
+
+  En "Auto", el color, el fondo, la letra y los efectos son los del estilo.
+  La ventana se acomoda sola en 1, 2 o más columnas según su forma.
+
+ESTILO NOSTROMO
+  Homenaje a la computadora "Madre" de Alien (1979). Los sonidos son originales,
+  sintetizados por el programa; no se usa audio de la película. La alarma suena
+  cuando la CPU pasa el 85 % durante tres lecturas seguidas.
+  En "Auto" sólo suena este estilo; con Sonido = Sí suenan todos.
+  En Linux hace falta pacat o aplay (Mint ya los trae).
+
+PREFERENCIAS (se guardan solas)
+  Windows: %APPDATA%\cyber-monitor\config.txt
+  Linux:   ~/.config/cyber-monitor/config.txt
+
+LÍNEA DE COMANDOS (en Linux; ver --help y --lista)
+  cyber-monitor --estilo 7 --color 3 --completa 1
+
+COMPILAR
+  cargo build --release
+  Los estilos y paletas están en src/estilos.rs: para agregar uno alcanza con
+  sumar una entrada, el menú se arma solo.
+
+Fuentes tipográficas con licencia OFL (ver fuentes/licencias en el código).
